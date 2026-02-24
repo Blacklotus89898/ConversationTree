@@ -3,7 +3,8 @@
 A small but complete demo of a **conversation graph** UI built with **Next.js 15** and the **Vercel AI SDK**.  
 Instead of a single linear history, every assistant message can become a **branch**, producing a tree of alternative conversations that you can navigate like a lightweight Git graph for chat.
 
-> Screenshot / hero image idea: use a UI screenshot from the app, or drop in a hero image file (for example, `conversation-tree-hero.png`) at the top of this README in your GitHub repo.
+![Conversation Tree UI](./assets/image.png)
+> Screenshot of UI  from the app
 
 ---
 

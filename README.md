@@ -93,3 +93,16 @@ You can fork this as a starting point for:
 - Playground-style UX for prompt engineering
 - A/B testing different conversation paths
 - Visual explainers / demos for branching reasoning chains
+
+---
+
+## Claude Code transcript viewer (spike)
+
+A local, read-only tree view of your Claude Code sessions (`~/.claude/projects`). Each message is a node; branches and compactions are drawn like a git graph. Select nodes and copy them as a markdown "context pack" to seed a fresh session.
+
+```bash
+npm run viewer   # http://127.0.0.1:4777  (no install needed, Node 18+)
+```
+
+- Binds to 127.0.0.1 only and never writes to transcripts. Transcripts can hold secrets: do not expose this server.
+- `CLAUDE_PROJECTS_DIR` and `PORT` override the defaults.

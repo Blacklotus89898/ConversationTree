@@ -1,10 +1,12 @@
-// Read-only local viewer for Claude Code transcripts (~/.claude/projects).
-// Binds to 127.0.0.1 only. Never writes to the transcripts.
+// Local viewer for Claude Code transcripts (~/.claude/projects). Binds to 127.0.0.1 only and
+// answers only requests addressed to it by that name (no DNS rebinding). It never changes a
+// transcript; its one write is "Fork here", which creates a new session file next to the source.
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
+import { writeFork } from "./fork.mjs";
 
 const ROOT = path.resolve(process.env.CLAUDE_PROJECTS_DIR || path.join(os.homedir(), ".claude", "projects"));
 const PORT = Number(process.env.PORT || 4777);
@@ -152,10 +154,35 @@ function send(res, code, body, type = "application/json") {
   res.end(type === "application/json" ? JSON.stringify(body) : body);
 }
 
+const SELF = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
+function readBody(req, max = 64 * 1024) {
+  return new Promise((resolve, reject) => {
+    let body = "";
+    req.on("data", (c) => { body += c; if (body.length > max) { reject(new Error("body too large")); req.destroy(); } });
+    req.on("end", () => resolve(body));
+    req.on("error", reject);
+  });
+}
+
+async function fork(req, res) {
+  // A page on another site can POST to localhost: insist on our own origin and a JSON body
+  // (which a cross-site form cannot send without a CORS preflight we never answer).
+  const origin = req.headers.origin || "";
+  if (![...SELF].some((h) => origin === `http://${h}`)) return send(res, 403, { error: "cross-origin request refused" });
+  if (!(req.headers["content-type"] || "").startsWith("application/json")) return send(res, 415, { error: "JSON only" });
+  const { rel, uuid } = JSON.parse(await readBody(req));
+  const file = safePath(String(rel || ""));
+  if (!file || !fs.existsSync(file) || /[\\/]subagents[\\/]/.test(String(rel))) return send(res, 404, { error: "not found" });
+  const title = indexFile(file).title;
+  return send(res, 200, writeFork(file, String(uuid || ""), title));
+}
+
 http
-  .createServer((req, res) => {
+  .createServer(async (req, res) => {
     const url = new URL(req.url, "http://localhost");
+    if (!SELF.has(req.headers.host || "")) return send(res, 421, { error: "wrong host" });
     try {
+      if (url.pathname === "/api/fork" && req.method === "POST") return await fork(req, res);
       if (url.pathname === "/") return send(res, 200, fs.readFileSync(path.join(HERE, "index.html")), "text/html; charset=utf-8");
       if (url.pathname === "/api/sessions") return send(res, 200, listSessions());
       if (url.pathname === "/api/search")

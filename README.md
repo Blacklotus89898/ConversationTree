@@ -98,11 +98,13 @@ You can fork this as a starting point for:
 
 ## Claude Code transcript viewer (spike)
 
-A local, read-only tree view of your Claude Code sessions (`~/.claude/projects`). Each message is a node; branches and compactions are drawn like a git graph. Select nodes and copy them as a markdown "context pack" to seed a fresh session.
+A local tree view of your Claude Code sessions (`~/.claude/projects`). Each message is a node; branches and compactions are drawn like a git graph, and side notes (skill text, image notes, status notices) sit inline instead of as fake branches. Select nodes and copy them as a markdown "context pack" to seed a fresh session, or click a message and **Fork here** to start a new session that continues from that point (`claude --resume <id>`; the command is shown to copy).
 
 ```bash
 npm run viewer   # http://127.0.0.1:4777  (no install needed, Node 18+)
 ```
 
-- Binds to 127.0.0.1 only and never writes to transcripts. Transcripts can hold secrets: do not expose this server.
+- Binds to 127.0.0.1 only and answers only requests for that host. It never changes a transcript: Fork here writes a new session file next to the original, holding the path from the start to the chosen message. Forking needs a same-origin JSON request, so other web pages can't trigger it. Transcripts can hold secrets: do not expose this server.
+- `?s=<session path>&all=1` opens a session directly; `all=1` also shows tools, thinking and meta.
+- Tests: `node --test viewer/test/`.
 - `CLAUDE_PROJECTS_DIR` and `PORT` override the defaults.

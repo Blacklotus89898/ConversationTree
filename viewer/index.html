@@ -40,6 +40,8 @@
   mark { background:#f59e0b55; color:inherit; border-radius:2px; }
   .row.match { box-shadow: inset 3px 0 0 var(--res); } .row.match .lbl { color:#fde68a; }
   #find { width:200px; }
+  .row.note .lbl { color:var(--dim); font-style:italic; } .row.note .tag { opacity:.6; }
+  #forkOut code { display:block; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:8px; margin:6px 0; word-break:break-all; }
 </style>
 </head>
 <body>
@@ -61,6 +63,7 @@
     <span id="findStat" style="color:var(--dim)"></span>
     <span id="stats" style="color:var(--dim)"></span>
     <span style="flex:1"></span>
+    <button id="forkHere" title="Start a new Claude Code session that continues from the focused message">Fork here</button>
     <button id="selPath">Select path to focus</button>
     <button id="clearSel">Clear</button>
     <button id="copyPack">Copy context pack (<span id="selCount">0</span>)</button>
@@ -73,7 +76,7 @@
 const $ = (id) => document.getElementById(id);
 const COLORS = { user:"var(--user)", assistant:"var(--asst)", tool:"var(--tool)", result:"var(--res)", system:"var(--sys)", compact:"var(--compact)" };
 const LANE_W = 14, ROW_H = 28, PAD = 12;
-let raw = null, view = null, focusId = null, selected = new Set();
+let raw = null, view = null, focusId = null, selected = new Set(), currentRel = null;
 
 // ---------- data shaping ----------
 const blocks = (c) => (typeof c === "string" ? [{ type: "text", text: c }] : Array.isArray(c) ? c : []);
@@ -109,7 +112,7 @@ function labelOf(n) {
   if (t) return t;
   const tools = b.filter((x) => x.type === "tool_use").map((x) => x.name);
   if (tools.length) return "⚙ " + tools.join(", ");
-  return textOf(n, 200);
+  return textOf(n, 200) || (n.subtype ? `[${n.subtype.replace(/_/g, " ")}]` : "");
 }
 
 function buildView() {
@@ -157,16 +160,22 @@ function buildView() {
   const ts = (v) => v.timestamp || "";
   for (const v of byId.values()) v.children.sort((a, b) => ts(a).localeCompare(ts(b)));
   roots.sort((a, b) => ts(a).localeCompare(ts(b)));
-  // 3. git-graph layout: DFS order = rows; first child keeps the lane, later children get new lanes
+  // A side note (skill text, image note, remote-control or mode notice) is a meta/system record
+  // nothing continues from. It is not a branch: draw it inline on its parent's lane.
+  const isNote = (v) => v.parent && !v.children.length && v.kind !== "compact" && (v.first.isMeta || v.kind === "system");
+  // 3. git-graph layout: DFS order = rows; notes, then the first real child keep the lane,
+  //    later real children get new lanes
   const order = [];
   let maxLane = -1;
   const place = (v, lane) => {
     v.row = order.length; v.lane = lane; order.push(v);
-    v.children.forEach((c, i) => place(c, i === 0 ? lane : ++maxLane));
+    const notes = v.children.filter(isNote), real = v.children.filter((c) => !isNote(c));
+    for (const n of notes) { n.note = true; n.row = order.length; n.lane = lane; order.push(n); }
+    real.forEach((c, i) => place(c, i === 0 ? lane : ++maxLane));
   };
   for (const r of roots) place(r, ++maxLane);
-  const forks = [...byId.values()].filter((v) => v.children.length > 1).length;
-  return { byId, order, lanes: maxLane + 1, forks, groupOf };
+  const forks = [...byId.values()].filter((v) => v.children.filter((c) => !isNote(c)).length > 1).length;
+  return { byId, order, lanes: maxLane + 1, forks, groupOf, groups };
 }
 
 // ---------- rendering ----------
@@ -192,14 +201,14 @@ function render() {
   }
   for (const v of order) {
     const sel = selected.has(v.id);
-    svg += `<circle cx="${x(v.lane)}" cy="${y(v.row)}" r="${sel ? 6 : 4.5}" fill="${COLORS[v.kind] || "#888"}"
+    svg += `<circle cx="${x(v.lane)}" cy="${y(v.row)}" r="${sel ? 6 : v.note ? 3 : 4.5}" fill="${COLORS[v.kind] || "#888"}"
              stroke="${sel ? "var(--sel)" : "none"}" stroke-width="2"/>`;
   }
   g.insertAdjacentHTML("beforeend", svg + "</svg>");
   const frag = document.createDocumentFragment();
   for (const v of order) {
     const row = document.createElement("div");
-    row.className = "row" + (v.id === focusId ? " focus" : "") + (matches.has(v.id) ? " match" : "");
+    row.className = "row" + (v.note ? " note" : "") + (v.id === focusId ? " focus" : "") + (matches.has(v.id) ? " match" : "");
     row.style.top = v.row * ROW_H + "px";
     row.style.paddingLeft = gutter + "px";
     const label = labelOf(v.node).slice(0, 300).replace(/\s+/g, " ");
@@ -269,6 +278,24 @@ $("selPath").onclick = () => {
   render();
 };
 $("clearSel").onclick = () => { selected.clear(); render(); };
+$("forkHere").onclick = async () => {
+  const v = focusId && view.byId.get(focusId);
+  if (!v) { $("detail").innerHTML = `<div class="empty">Click a message first, then Fork here.</div>`; return; }
+  // Fork after the whole message: a tool call forks after its results, so no call is left unanswered.
+  const g = view.groups.get("r:" + v.id) || view.groups.get(v.id);
+  const leaf = g.members[g.members.length - 1].uuid;
+  const r = await fetch("/api/fork", { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ rel: currentRel, uuid: leaf }) });
+  const out = await r.json();
+  const d = $("detail");
+  if (!r.ok) { d.innerHTML = `<div class="empty"></div>`; d.firstChild.textContent = "Fork failed: " + out.error; return; }
+  const cmd = (out.cwd ? `cd "${out.cwd}" && ` : "") + `claude --resume ${out.id}`;
+  d.innerHTML = `<div id="forkOut"><div class="k">Forked · ${out.messages} records</div>
+    <p>New session that ends at this message. The original is unchanged, and the fork shows in the list after a reload. Continue it with:</p>
+    <code></code><button id="copyCmd">Copy command</button></div>`;
+  d.querySelector("code").textContent = cmd;
+  $("copyCmd").onclick = async () => { await navigator.clipboard.writeText(cmd); $("copyCmd").textContent = "Copied"; };
+};
 $("copyPack").onclick = async () => {
   const picked = view.order.filter((v) => selected.has(v.id));
   if (!picked.length) return;
@@ -286,6 +313,7 @@ async function openSession(rel, el, targetUuid) {
   document.querySelectorAll(".sess.active").forEach((e) => e.classList.remove("active"));
   el?.classList.add("active");
   raw = await (await fetch("/api/session?rel=" + encodeURIComponent(rel))).json();
+  currentRel = rel;
   focusId = null; selected.clear();
   $("detail").innerHTML = `<div class="empty">Click a node to see the full message.</div>`;
   render();
@@ -353,6 +381,11 @@ async function openSession(rel, el, targetUuid) {
       return d;
     }));
   };
+  // Deep link: ?s=<session rel>&all=1 opens a session, all=1 also shows tools, thinking and meta.
+  const qs = new URLSearchParams(location.search);
+  if (qs.get("all") === "1") for (const id of ["hideTools", "hideThinking", "hideMeta"]) $(id).checked = false;
+  const want = qs.get("s");
+  if (want) openSession(want, els.find((x) => x.s.rel === want)?.el);
 })();
 </script>
 </body>

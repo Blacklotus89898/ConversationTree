@@ -20,7 +20,21 @@ export function forkRecords(records, leafUuid, newId, title) {
     const r = records[at.get(u)];
     u = r.parentUuid || r.logicalParentUuid || null;
   }
+  // One API message streams as several chunks; parallel tool calls can finish in any order, so
+  // the path may pass through only one chunk. Keep every chunk of each message on the path
+  // (up to the leaf), plus their ancestors.
+  const msgIds = new Set([...onPath].map((u) => records[at.get(u)].message?.id).filter(Boolean));
   const end = at.get(leafUuid);
+  for (let i = 0; i <= end; i++) {
+    const r = records[i];
+    if (r.uuid && r.type === "assistant" && msgIds.has(r.message?.id)) {
+      for (let u = r.uuid, guard = 0; u && at.has(u) && !onPath.has(u) && guard++ < 1e6; ) {
+        onPath.add(u);
+        const p = records[at.get(u)];
+        u = p.parentUuid || p.logicalParentUuid || null;
+      }
+    }
+  }
   const keep = records.filter(
     (r, i) => i <= end && r.uuid && (onPath.has(r.uuid) || (isToolResult(r) && onPath.has(r.parentUuid))),
   );

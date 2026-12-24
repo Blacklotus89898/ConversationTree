@@ -65,3 +65,16 @@ test("writeFork creates a new file next to the source and never overwrites", () 
   assert.equal(lines.filter((r) => r.uuid).length, 7);
   assert.equal(fs.readFileSync(src, "utf8"), before, "source untouched");
 });
+
+test("fork keeps every chunk of a parallel tool message even when results finish out of order", () => {
+  const recs = [
+    { type: "user", uuid: "u1", parentUuid: null, sessionId: S, message: { content: "go" } },
+    { type: "assistant", uuid: "a1", parentUuid: "u1", sessionId: S, message: { id: "m1", content: [{ type: "tool_use", id: "tA" }] } },
+    { type: "assistant", uuid: "a2", parentUuid: "a1", sessionId: S, message: { id: "m1", content: [{ type: "tool_use", id: "tB" }] } },
+    { type: "user", uuid: "rB", parentUuid: "a2", sessionId: S, message: { content: [{ type: "tool_result", tool_use_id: "tB" }] } },
+    { type: "user", uuid: "rA", parentUuid: "a1", sessionId: S, message: { content: [{ type: "tool_result", tool_use_id: "tA" }] } },
+    { type: "assistant", uuid: "a3", parentUuid: "rA", sessionId: S, message: { id: "m2", content: [{ type: "text", text: "both done" }] } },
+  ];
+  assert.deepEqual(forkRecords(recs, "a3", "n", "t").filter((r) => r.uuid).map((r) => r.uuid), ["u1", "a1", "a2", "rB", "rA", "a3"]);
+  assert.deepEqual(forkRecords(recs, "rA", "n", "t").filter((r) => r.uuid).map((r) => r.uuid), ["u1", "a1", "a2", "rB", "rA"]);
+});
